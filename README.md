@@ -53,13 +53,24 @@ Inspired by simplywall.st — but free, local, and yours.
 Open a terminal in the project folder, then:
 
 1. **Install the dependencies.**
-   ```bash
-   pip install -r requirements.txt
-   ```
+
+   Pick the command that works in YOUR terminal:
+
+   | Terminal | Command |
+   |----------|---------|
+   | **PowerShell (Windows)** | `python -m pip install -r requirements.txt` |
+   | **Command Prompt (Windows)** | `python -m pip install -r requirements.txt` |
+   | **Mac / Linux terminal** | `pip install -r requirements.txt` |
+   | **Nothing works?** | Use the full path: `C:\Python314\python.exe -m pip install -r requirements.txt` (adjust the path to wherever Python is installed on your machine) |
+
+   > **"pip/python is not recognized"?** This means Python isn't on your
+   > system PATH. Either use the full path as shown above, or re-run the
+   > Python installer and check **"Add Python to PATH"** during setup.
 
 2. **Create your secrets file.**
+
    Copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml`,
-   open it, and fill in these two values:
+   open it in any text editor (Notepad, VS Code, etc.), and fill in:
 
    ```toml
    # SEC requires you to identify yourself with a descriptive User-Agent.
@@ -70,18 +81,36 @@ Open a terminal in the project folder, then:
    GROQ_API_KEY = "gsk_your_key_here"
    ```
 
+   How to copy the file by terminal, if you prefer:
+
+   | Terminal | Command |
+   |----------|---------|
+   | **PowerShell** | `Copy-Item .streamlit\secrets.toml.example .streamlit\secrets.toml` |
+   | **Command Prompt** | `copy .streamlit\secrets.toml.example .streamlit\secrets.toml` |
+   | **Mac / Linux** | `cp .streamlit/secrets.toml.example .streamlit/secrets.toml` |
+
 That's it. No API registration, no database, no cloud account.
 
 ---
 
 ## Running it
 
-```bash
-streamlit run app.py
-```
+Pick the command that works in YOUR terminal:
+
+| Terminal | Command |
+|----------|---------|
+| **PowerShell (Windows)** | `python -m streamlit run app.py` |
+| **Command Prompt (Windows)** | `python -m streamlit run app.py` |
+| **Mac / Linux** | `streamlit run app.py` |
+| **Nothing works?** | `C:\Python314\python.exe -m streamlit run app.py` (adjust path) |
 
 Your browser opens at http://localhost:8501. To stop the app, press
 **Ctrl+C** in the terminal.
+
+> **Why `python -m streamlit` instead of just `streamlit`?** On Windows,
+> the `streamlit` shortcut sometimes doesn't get added to your PATH.
+> Running it through `python -m` always works as long as Python itself
+> is on your PATH.
 
 ---
 

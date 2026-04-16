@@ -167,12 +167,14 @@ with st.sidebar:
         label_visibility="collapsed",
         key="search_box",
     )
+    st.caption("Type a ticker or company name and press **Enter**")
     years = st.slider("Years of history", 3, 15, 10)
     unit_choice = st.selectbox("Unit", ["$B", "$M"], index=0)
 
-    st.caption(f"Currently loaded: **{st.session_state['ticker_display']}**")
     if st.session_state["resolve_error"]:
         st.error(st.session_state["resolve_error"])
+
+    st.caption(f"Currently loaded: **{st.session_state['ticker_display']}**")
 
     st.markdown("---")
     st.caption(
@@ -208,8 +210,11 @@ if query.strip() and query != st.session_state["last_query"]:
         st.session_state["ticker"] = canonical_ticker or query.upper()
         st.session_state["ticker_display"] = match["name"]
         st.session_state["resolve_error"] = None
-    except ValueError as e:
-        st.session_state["resolve_error"] = str(e)
+    except ValueError:
+        st.session_state["resolve_error"] = (
+            f"Couldn't find '{query}'. Try a US stock ticker like AAPL, "
+            f"or a company name like 'apple' or 'microsoft'."
+        )
 
 ticker = st.session_state["ticker"]
 
@@ -220,15 +225,15 @@ ticker = st.session_state["ticker"]
 
 try:
     ticker_info = resolve_ticker(ticker)
-except Exception as e:
-    st.error(f"Could not resolve ticker '{ticker}': {e}")
+except Exception:
+    st.error(f"Couldn't find '{ticker}'. Try a US stock ticker like AAPL, or a company name like 'apple'.")
     st.stop()
 
 with st.spinner(f"Loading SEC filings for {ticker}..."):
     try:
         facts = get_company_facts(ticker_info["cik"])
-    except Exception as e:
-        st.error(f"Failed to fetch SEC data: {e}")
+    except Exception:
+        st.error("SEC didn't respond — check your internet connection and try again.")
         st.stop()
 
     statements = build_all(facts, years=years)
@@ -266,18 +271,23 @@ with st.spinner(f"Loading SEC filings for {ticker}..."):
 
 
 # =========================================================================== #
-# 5. Page header (company name + ticker + industry)
+# 5. Company info — sidebar card (always visible) + main area header
 # =========================================================================== #
 
 display_name = nice_company_name(facts.get("entityName") or ticker_info["name"])
 industry = facts.get("sicDescription", "")
 latest_filing_date = income["end"].max().strftime("%Y-%m-%d") if not income.empty else "n/a"
 
+welcome_hint = ""
+if st.session_state.get("last_query", "") == "":
+    welcome_hint = '<div style="color:#94A3B8;font-size:13px;margin-top:6px">Search any US-listed company in the sidebar to explore 10 years of quarterly financials.</div>'
+
 st.markdown(
     f"""
     <div class="company-header">
       <span class="company-name">{display_name}</span><span class="company-ticker">{ticker}</span>
       <div class="company-sub">{industry or 'Unknown industry'} · CIK {ticker_info['cik']} · Latest filing {latest_filing_date}</div>
+      {welcome_hint}
     </div>
     """,
     unsafe_allow_html=True,
@@ -306,8 +316,9 @@ if not income.empty:
                 )
     else:
         html_parts.append(
-            '<div class="placeholder">Add GROQ_API_KEY to <code>.streamlit/secrets.toml</code> '
-            "to enable AI insights. Charts and data work without it.</div>"
+            '<div class="placeholder">AI insights are available when you add a free Groq API key. '
+            "See the README for setup instructions (takes 2 minutes). "
+            "Charts and data work fine without it.</div>"
         )
     html_parts.append("</div>")
     st.markdown("".join(html_parts), unsafe_allow_html=True)
@@ -333,6 +344,8 @@ def latest_ttm(df: pd.DataFrame, col: str) -> tuple:
 def metric_card_html(label: str, value, yoy) -> str:
     """Render one big headline metric card as HTML."""
     value_text = fmt_money(value, unit_divisor, unit_suffix)
+    if value is None or pd.isna(value):
+        value_text = '<span style="color:#475569">Not reported</span>'
     delta_html = ""
     if pd.notna(yoy):
         is_positive = yoy >= 0
@@ -341,7 +354,7 @@ def metric_card_html(label: str, value, yoy) -> str:
         delta_html = f'<div class="{cls}">{arrow} {yoy * 100:+.1f}% YoY</div>'
     return (
         f'<div class="metric-card">'
-        f'<div class="metric-label">{label} <span style="color:#475569">· TTM</span></div>'
+        f'<div class="metric-label">{label} <span style="color:#475569">· trailing 12 months</span></div>'
         f'<div class="metric-value">{value_text}</div>'
         f"{delta_html}"
         f"</div>"
@@ -393,28 +406,32 @@ def draw_metric_block(df: pd.DataFrame, col: str, label: str, show_ttm: bool):
     # 1. Quarterly trend bars
     trend_fig = trend_chart(df, col, unit_divisor, unit_suffix)
     if trend_fig:
-        st.plotly_chart(trend_fig, use_container_width=True, config=CHART_CONFIG)
+        st.plotly_chart(trend_fig, width="stretch", config=CHART_CONFIG)
 
     # 2. YoY % change bars
     st.markdown(
-        '<div class="chart-sublabel">YoY % change (same-quarter prior year)</div>',
+        '<div class="chart-sublabel">'
+        '<abbr class="tip" title="Year-over-Year: this quarter compared to the same quarter one year ago">YoY</abbr>'
+        ' % change (same quarter vs one year ago)</div>',
         unsafe_allow_html=True,
     )
     yoy_fig = yoy_chart(df, col)
     if yoy_fig:
-        st.plotly_chart(yoy_fig, use_container_width=True, config=CHART_CONFIG)
+        st.plotly_chart(yoy_fig, width="stretch", config=CHART_CONFIG)
     else:
         empty_chart_placeholder("Need ≥5 quarters of data for YoY")
 
     # 3. TTM area line (flow statements only)
     if show_ttm:
         st.markdown(
-            '<div class="chart-sublabel">TTM (trailing twelve months)</div>',
+            '<div class="chart-sublabel">'
+            '<abbr class="tip" title="Trailing Twelve Months: sum of the last 4 quarters, giving an annualized view">TTM</abbr>'
+            ' (trailing twelve months)</div>',
             unsafe_allow_html=True,
         )
         ttm_fig = ttm_chart(df, col, unit_divisor, unit_suffix)
         if ttm_fig:
-            st.plotly_chart(ttm_fig, use_container_width=True, config=CHART_CONFIG)
+            st.plotly_chart(ttm_fig, width="stretch", config=CHART_CONFIG)
         else:
             empty_chart_placeholder("Need ≥4 quarters of data for TTM")
 
@@ -496,8 +513,8 @@ def pivot_statement_html(
             elif mode == "pct":
                 text = fmt_pct(value)
                 css = "pos" if value >= 0 else "neg"
-            else:
-                text = f"{value:,.2f}"
+            else:  # plain number (e.g. Current Ratio 1.06x, Debt/Equity 0.87x)
+                text = f"{value:,.2f}x"
                 css = ""
             cell_html.append(f'<td class="{css}">{text}</td>')
         body_rows.append(f"<tr><td>{label}</td>{''.join(cell_html)}</tr>")
@@ -616,7 +633,7 @@ with tab_ratios:
                     st.markdown(f'<div class="chart-header">{label}</div>', unsafe_allow_html=True)
                     fig = ratio_line_chart(ratios, col, is_pct=True)
                     if fig:
-                        st.plotly_chart(fig, use_container_width=True, config=CHART_CONFIG)
+                        st.plotly_chart(fig, width="stretch", config=CHART_CONFIG)
 
         # Absolute-number ratios (current ratio, debt/equity)
         columns = st.columns(2, gap="large")
@@ -627,18 +644,22 @@ with tab_ratios:
                 st.markdown(f'<div class="chart-header">{label}</div>', unsafe_allow_html=True)
                 fig = ratio_line_chart(ratios, col, is_pct=False)
                 if fig:
-                    st.plotly_chart(fig, use_container_width=True, config=CHART_CONFIG)
+                    st.plotly_chart(fig, width="stretch", config=CHART_CONFIG)
 
         with st.expander("Show ratios table"):
             st.markdown(
-                pivot_statement_html(ratios, RATIO_METRICS_PCT + RATIO_METRICS_ABS, "Ratios", "pct"),
+                pivot_statement_html(ratios, RATIO_METRICS_PCT, "Margins & Returns", "pct"),
+                unsafe_allow_html=True,
+            )
+            st.markdown(
+                pivot_statement_html(ratios, RATIO_METRICS_ABS, "Liquidity & Leverage", "number"),
                 unsafe_allow_html=True,
             )
 
 
 # --- Raw Data --------------------------------------------------------------- #
 with tab_raw:
-    show_ttm = st.toggle("Show TTM values instead of quarterly", value=False)
+    show_ttm = st.toggle("Show annualized (trailing 12 months) instead of single quarters", value=False)
 
     def replace_with_ttm(df: pd.DataFrame, metric_keys: list[str]) -> pd.DataFrame:
         """Build a view where each metric column is replaced by its TTM column."""
@@ -672,20 +693,66 @@ with tab_raw:
         unsafe_allow_html=True,
     )
     st.markdown(
-        pivot_statement_html(ratios_view, RATIO_METRICS_PCT + RATIO_METRICS_ABS, "Ratios", "pct"),
+        pivot_statement_html(ratios_view, RATIO_METRICS_PCT, "Margins & Returns", "pct"),
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        pivot_statement_html(ratios_view, RATIO_METRICS_ABS, "Liquidity & Leverage", "number"),
         unsafe_allow_html=True,
     )
 
-    # Offer a full CSV download of the raw long-format data
-    frames = []
-    for name, df in (("income", income), ("balance", balance), ("cashflow", cashflow), ("ratios", ratios)):
-        if not df.empty:
-            frames.append(df.assign(_statement=name))
-    if frames:
-        csv_text = pd.concat(frames, ignore_index=True).to_csv(index=False)
+    # Downloads — one Excel file with a separate sheet per statement,
+    # plus individual CSV buttons if someone just needs one table.
+    st.markdown("---")
+    st.markdown('<div class="chart-header">Downloads</div>', unsafe_allow_html=True)
+
+    # Excel file with multiple sheets
+    from io import BytesIO
+    excel_buffer = BytesIO()
+    sheet_data = [
+        ("Income Statement", income_view, INCOME_METRICS),
+        ("Balance Sheet", balance_view, BALANCE_METRICS),
+        ("Cash Flow", cashflow_view, CASHFLOW_METRICS),
+        ("Ratios", ratios_view, RATIO_METRICS_PCT + RATIO_METRICS_ABS),
+    ]
+    with pd.ExcelWriter(excel_buffer, engine="openpyxl") as writer:
+        for sheet_name, df, metrics in sheet_data:
+            if df is None or df.empty:
+                continue
+            # Build a clean export: only the metric columns we display, with
+            # a readable period label and friendly column names.
+            export = df.sort_values("end", ascending=False).copy()
+            export["Period"] = export.apply(
+                lambda r: f"FY{int(r['fy'])} {r['fp']}" if pd.notna(r.get("fy")) else "",
+                axis=1,
+            )
+            cols_to_export = ["Period"]
+            rename_map = {}
+            for col_key, col_label in metrics:
+                if col_key in export.columns:
+                    cols_to_export.append(col_key)
+                    rename_map[col_key] = col_label
+            export = export[cols_to_export].rename(columns=rename_map)
+            export.to_excel(writer, sheet_name=sheet_name, index=False)
+    excel_buffer.seek(0)
+
+    col_xl, col_csv1, col_csv2, col_csv3, col_csv4 = st.columns(5)
+    with col_xl:
         st.download_button(
-            "⬇ Download full CSV",
-            csv_text,
-            file_name=f"{ticker}_financials.csv",
-            mime="text/csv",
+            "📊 Excel (all sheets)",
+            excel_buffer.getvalue(),
+            file_name=f"{ticker}_financials.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
+    with col_csv1:
+        if not income_view.empty:
+            st.download_button("📈 Income CSV", income_view.to_csv(index=False), file_name=f"{ticker}_income.csv", mime="text/csv")
+    with col_csv2:
+        if not balance_view.empty:
+            st.download_button("🏦 Balance CSV", balance_view.to_csv(index=False), file_name=f"{ticker}_balance.csv", mime="text/csv")
+    with col_csv3:
+        if not cashflow_view.empty:
+            st.download_button("💵 Cash Flow CSV", cashflow_view.to_csv(index=False), file_name=f"{ticker}_cashflow.csv", mime="text/csv")
+    with col_csv4:
+        if not ratios_view.empty:
+            st.download_button("📊 Ratios CSV", ratios_view.to_csv(index=False), file_name=f"{ticker}_ratios.csv", mime="text/csv")
